@@ -10,7 +10,7 @@ based on their IP address. No frontend permission popup needed.
 pip install django-geotrack
 
 # or straight from git:
-pip install "git+https://github.com/<you>/geo-project.git#subdirectory=django_app"
+pip install "git+https://github.com/0xzahed/django-geotrack.git"
 
 # or copy the geotrack/ folder into your Django project, then:
 pip install requests djangorestframework
