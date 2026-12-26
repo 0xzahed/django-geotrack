@@ -7,14 +7,15 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { python: "3.9", django: "4.2" }
-          - { python: "3.12", django: "5.2" }
-          - { python: "3.13", django: "6.0" }
+          # newer runners have no Python 3.9
+          - { python: "3.9", django: "4.2", os: ubuntu-24.04 }
+          - { python: "3.12", django: "5.2", os: ubuntu-latest }
+          - { python: "3.13", django: "6.0", os: ubuntu-latest }
     steps:
       - uses: actions/checkout@v5
         with:
