@@ -9,48 +9,51 @@ Wire this up in apps.py (see AppConfig.ready()).
 import logging
 
 from django.contrib.auth.signals import user_logged_in
+from django.db import router, transaction
 from django.dispatch import receiver
 
 from .models import LoginHistory
-from .providers import get_provider
+from .providers import GeoResult, get_provider
 from .utils import get_client_ip, is_private_ip
 
 logger = logging.getLogger(__name__)
 
 
+LOCATION_FIELDS = ("country", "country_code", "division", "district", "city", "latitude", "longitude")
+
+
+def _fit(field_name, value):
+    """Shortens text that is too long for its column. PostgreSQL and MySQL reject it otherwise."""
+    max_length = LoginHistory._meta.get_field(field_name).max_length
+    return value[:max_length] if max_length and isinstance(value, str) else value
+
+
 @receiver(user_logged_in)
 def track_login_location(sender, request, user, **kwargs):
-    ip = get_client_ip(request)
+    # Never let tracking break the login flow.
+    try:
+        _record_login(request, user)
+    except Exception:
+        logger.exception("Login history could not be saved for user %s", user.pk)
 
-    country = country_code = division = district = city = None
-    latitude = longitude = None
+
+def _record_login(request, user):
+    ip = get_client_ip(request)
+    result = GeoResult()
 
     if ip and not is_private_ip(ip):
         try:
-            provider = get_provider()
-            result = provider.lookup(ip)
-            country = result.country
-            country_code = result.country_code
-            division = result.division
-            district = result.district
-            city = result.city
-            latitude = result.latitude
-            longitude = result.longitude
+            result = get_provider().lookup(ip)
         except Exception as exc:
-            # Never let a geolocation failure break the login flow.
-            logger.warning("Geolocation lookup failed during login for %s: %s", user, exc)
+            logger.warning("Geolocation lookup failed during login for user %s: %s", user.pk, exc)
     else:
         logger.info("Skipping geolocation for private/local IP: %s", ip)
 
-    LoginHistory.objects.create(
-        user=user,
-        ip_address=ip or "0.0.0.0",
-        country=country,
-        country_code=country_code,
-        division=division,
-        district=district,
-        city=city,
-        latitude=latitude,
-        longitude=longitude,
-        user_agent=request.META.get("HTTP_USER_AGENT", ""),
-    )
+    # The savepoint keeps a surrounding transaction (ATOMIC_REQUESTS) usable when the insert fails.
+    with transaction.atomic(using=router.db_for_write(LoginHistory)):
+        LoginHistory.objects.create(
+            user=user,
+            ip_address=ip or "0.0.0.0",
+            user_agent=request.META.get("HTTP_USER_AGENT", "").replace("\x00", ""),
+            **{name: _fit(name, getattr(result, name)) for name in LOCATION_FIELDS},
+        )

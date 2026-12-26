@@ -4,50 +4,57 @@ Handles cases where the app is behind a reverse proxy / load balancer
 (Nginx, Cloudflare, etc.) where REMOTE_ADDR would otherwise be the proxy's IP.
 """
 
+import ipaddress
+from typing import Optional
 
-def get_client_ip(request):
+
+def parse_ip(value: Optional[str]) -> Optional[str]:
+    """
+    Returns the IP address in a header value, or None when it does not contain one.
+    Accepts the "1.2.3.4:5678" and "[::1]:5678" forms that some proxies send.
+
+    Clients can put any text in these headers, so nothing else may reach the
+    database or the URL of a geolocation provider.
+    """
+    text = (value or "").strip()
+    if text.startswith("["):
+        text = text[1:].split("]")[0]
+    elif text.count(":") == 1:
+        text = text.split(":")[0]
+    try:
+        address = ipaddress.ip_address(text.split("%")[0])
+    except ValueError:
+        return None
+    return str(getattr(address, "ipv4_mapped", None) or address)
+
+
+def get_client_ip(request) -> Optional[str]:
     """
     Returns the best-guess real IP address of the client making the request.
 
-    Priority order:
+    Priority order (a header without a valid IP address is skipped):
     1. CF-Connecting-IP (Cloudflare)
     2. X-Forwarded-For (first IP in the chain = original client)
     3. X-Real-IP (set by some Nginx configs)
     4. REMOTE_ADDR (direct connection, no proxy)
+
+    A client can send these headers itself, so do not use the result for access control.
     """
-    cf_ip = request.META.get("HTTP_CF_CONNECTING_IP")
-    if cf_ip:
-        return cf_ip.strip()
-
-    x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-    if x_forwarded_for:
-        # X-Forwarded-For can be a comma-separated list: "client, proxy1, proxy2"
-        # The first entry is the original client IP.
-        return x_forwarded_for.split(",")[0].strip()
-
-    x_real_ip = request.META.get("HTTP_X_REAL_IP")
-    if x_real_ip:
-        return x_real_ip.strip()
-
-    return request.META.get("REMOTE_ADDR")
+    meta = request.META
+    return (
+        parse_ip(meta.get("HTTP_CF_CONNECTING_IP"))
+        or parse_ip((meta.get("HTTP_X_FORWARDED_FOR") or "").split(",")[0])
+        or parse_ip(meta.get("HTTP_X_REAL_IP"))
+        or parse_ip(meta.get("REMOTE_ADDR"))
+    )
 
 
-def is_private_ip(ip: str) -> bool:
+def is_private_ip(ip: Optional[str]) -> bool:
     """
     Returns True if the IP is a local/private address (e.g. during local dev),
     where geolocation lookups will not return meaningful results.
     """
-    if not ip:
+    try:
+        return not ipaddress.ip_address(ip or "").is_global
+    except ValueError:
         return True
-    private_prefixes = ("127.", "10.", "192.168.", "::1", "localhost")
-    if ip.startswith(private_prefixes):
-        return True
-    # 172.16.0.0 - 172.31.255.255
-    if ip.startswith("172."):
-        try:
-            second_octet = int(ip.split(".")[1])
-            if 16 <= second_octet <= 31:
-                return True
-        except (IndexError, ValueError):
-            pass
-    return False
