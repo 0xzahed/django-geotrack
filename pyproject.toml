@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "django-geotrack"
-version = "0.1.0"
+version = "0.1.1"
 description = "Automatic IP-based login location tracking for Django — records country/division/city on every login via the user_logged_in signal"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -17,6 +17,8 @@ classifiers = [
     "Framework :: Django",
     "Framework :: Django :: 4.2",
     "Framework :: Django :: 5.0",
+    "Framework :: Django :: 5.2",
+    "Framework :: Django :: 6.0",
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
